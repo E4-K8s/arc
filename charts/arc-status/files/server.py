@@ -7,6 +7,9 @@
 
 - GET /runners: {"<역할>": "<라벨>", ...}(roles.json 의 역할 순서). 노드·파드 이름은 담지 않음(로그인 없는 공개 주소)
 - GET /healthz: 자기 자신만(k8s API 상태와 무관)
+- 후보는 scale set(`{name, namespace}`) 또는 외부 상태 URL(`{status_url, label}`) 두 종류.
+  status 후보는 그 URL 의 GET 응답 `{usable, state, age_s, warn}` 에서 usable 이 불리언 true 이고 age_s 가 0~60 일 때만 쓴다
+  (응답 4KB 상한, timeout 3초, 30초 캐시, 오류·형식 불일치는 fallback). `warn` 은 로그에만 남기고 공개 응답에 내지 않음
 - 결과 10초 캐시, 갱신은 잠금으로 한 번만. 갱신 때 roles.json 도 다시 읽음(ConfigMap 폴더 마운트라 재시작 없이 반영)
 - k8s API 오류·리소스 없음: 죽지 않고 해당 후보를 없음으로 보아 fallback
 - 표준 라이브러리만 사용(이미지 빌드 없이 python slim 이미지 + ConfigMap)
@@ -18,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import logging
 import os
 import ssl
@@ -27,7 +31,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -39,9 +44,24 @@ SET_NAMESPACE_LABEL = "actions.github.com/scale-set-namespace"
 SA_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 API_TIMEOUT_S = 3.0
 CACHE_TTL_S = 10.0
+STATUS_TTL_S = 30.0
+STATUS_TIMEOUT_S = 3.0
+STATUS_MAX_BYTES = 4096
+STATUS_MAX_AGE_S = 60.0
 
 # (scale set 이름, 러너 네임스페이스)
 ScaleSet = tuple[str, str]
+
+
+@dataclass(frozen=True)
+class StatusSource:
+    """외부 상태 URL 후보: usable 이면 label 을 답한다."""
+
+    url: str
+    label: str
+
+
+Candidate = ScaleSet | StatusSource
 
 
 class RolesError(ValueError):
@@ -52,7 +72,7 @@ class RolesError(ValueError):
 
 
 def parse_roles(text: str) -> dict[str, dict[str, Any]]:
-    """roles.json 본문 → {역할: {"candidates": [(이름, ns), ...], "fallback": 라벨}}. 형식이 틀리면 RolesError."""
+    """roles.json 본문 → {역할: {"candidates": [(이름, ns) | StatusSource, ...], "fallback": 라벨}}. 형식이 틀리면 RolesError."""
     try:
         doc = json.loads(text)
     except json.JSONDecodeError as e:
@@ -80,8 +100,22 @@ def parse_roles(text: str) -> dict[str, dict[str, Any]]:
         raw = spec.get("candidates", [])
         if not isinstance(raw, list):
             raise RolesError(f'역할 {role!r} 형식 오류: "candidates" 는 목록')
-        candidates: list[ScaleSet] = []
+        candidates: list[Candidate] = []
         for c in raw:
+            if isinstance(c, dict) and "status_url" in c:
+                url, label = c.get("status_url"), c.get("label")
+                if (
+                    set(c) - {"status_url", "label"}
+                    or not isinstance(url, str)
+                    or urllib.parse.urlsplit(url).scheme not in ("http", "https")
+                    or not isinstance(label, str)
+                    or not label
+                ):
+                    raise RolesError(
+                        f'역할 {role!r} 후보 형식 오류: {c!r} — {{"status_url": http(s) URL, "label": ...}} 필요'
+                    )
+                candidates.append(StatusSource(url, label))
+                continue
             name = c.get("name") if isinstance(c, dict) else None
             ns = c.get("namespace", default_ns) if isinstance(c, dict) else None
             if (
@@ -133,16 +167,73 @@ def pick_runners(
     roles: Mapping[str, Mapping[str, Any]],
     ready: frozenset[ScaleSet] | None,
     controller_ok: bool,
+    status_ok: Mapping[str, bool] | None = None,
 ) -> dict[str, str]:
-    """역할표 + 조회 결과 → {역할: 라벨}. ready 가 None(조회 실패)이거나 컨트롤러가 죽었으면 모두 fallback."""
+    """역할표 + 조회 결과 → {역할: 라벨}.
+
+    scale set 후보: ready 가 None(조회 실패)이거나 컨트롤러가 죽었으면 fallback(이 규칙은 scale set 에만 적용).
+    status 후보: status_ok[url] 이 True 일 때만 그 label(없거나 False 면 건너뜀).
+    """
     usable = ready if (ready is not None and controller_ok) else frozenset()
+    status_ok = status_ok or {}
     result: dict[str, str] = {}
     for role, spec in roles.items():
-        result[role] = next(
-            (name for name, ns in spec["candidates"] if (name, ns) in usable),
-            spec["fallback"],
-        )
+        label = spec["fallback"]
+        for c in spec["candidates"]:
+            if isinstance(c, StatusSource):
+                if status_ok.get(c.url) is True:
+                    label = c.label
+                    break
+            elif c in usable:
+                label = c[0]
+                break
+        result[role] = label
     return result
+
+
+def evaluate_status(raw: bytes) -> tuple[bool, str]:
+    """상태 응답 본문 → (usable, warn). usable 은 불리언 true 이고 age_s 가 0~60 인 수일 때만 True. 형식 오류는 (False, "")."""
+    if len(raw) > STATUS_MAX_BYTES:
+        return False, ""
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except ValueError:  # UnicodeDecodeError·JSONDecodeError 포함
+        return False, ""
+    if not isinstance(doc, dict):
+        return False, ""
+    warn = doc.get("warn")
+    warn_text = warn if isinstance(warn, str) else ""
+    age = doc.get("age_s")
+    ok = (
+        doc.get("usable") is True
+        and isinstance(age, int | float)
+        and not isinstance(age, bool)
+        and (isinstance(age, int) or math.isfinite(age))  # 거대 정수는 float 변환 없이 비교
+        and 0 <= age <= STATUS_MAX_AGE_S
+    )
+    return ok, warn_text
+
+
+def fetch_status(url: str, timeout: float = STATUS_TIMEOUT_S) -> tuple[bool, str]:
+    """상태 URL GET → (usable, warn). 연결 실패·timeout·4KB 초과·형식 오류는 (False, "")."""
+    deadline = time.monotonic() + timeout  # urlopen timeout 은 소켓 연산 단위라 전체 마감을 따로 둠
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            chunks: list[bytes] = []
+            total = 0
+            while total <= STATUS_MAX_BYTES:
+                if time.monotonic() > deadline:
+                    raise TimeoutError(f"전체 {timeout}초 초과")
+                chunk = resp.read1(512)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+            raw = b"".join(chunks)
+    except Exception as e:  # noqa: BLE001 — 어떤 조회 오류든 fallback
+        LOG.warning("상태 조회 실패(%s): %s", url, e)
+        return False, ""
+    return evaluate_status(raw)
 
 
 # ---------- k8s API ----------
@@ -197,6 +288,8 @@ class RunnerMap:
         arc_namespace: str,
         controller: str,
         ttl: float = CACHE_TTL_S,
+        status_fetch: Callable[[str], tuple[bool, str]] = fetch_status,
+        status_ttl: float = STATUS_TTL_S,
     ) -> None:
         self.roles_path = roles_path
         self.kube = kube
@@ -208,6 +301,12 @@ class RunnerMap:
         self._body: bytes | None = None
         self._at = 0.0
         self._last_note = ""
+        self.status_fetch = status_fetch
+        self.status_ttl = status_ttl
+        self._status: dict[str, tuple[float, bool]] = {}  # url → (조회 시각, usable)
+        self._status_guard = threading.Lock()  # 딕셔너리 접근만(조회 중에는 잡지 않음)
+        self._status_inflight: dict[str, threading.Event] = {}
+        self._last_warn: dict[str, str] = {}
 
     def _note(self, msg: str) -> None:
         """같은 내용이 이어지면 한 번만 로그."""
@@ -243,8 +342,62 @@ class RunnerMap:
             controller_ok = False
         return ready, controller_ok
 
+    def _status_urls(self) -> list[str]:
+        """역할표 파일에서 status 후보 URL 목록(잠금 밖에서 읽기만 함, 오류면 직전 표)."""
+        try:
+            roles = parse_roles(self.roles_path.read_text(encoding="utf-8"))
+        except (OSError, RolesError):
+            roles = self._roles
+        urls: list[str] = []
+        for spec in (roles or {}).values():
+            for c in spec["candidates"]:
+                if isinstance(c, StatusSource) and c.url not in urls:
+                    urls.append(c.url)
+        return urls
+
+    def _refresh_status(self) -> dict[str, bool]:
+        """status URL 별 usable(30초 캐시). 조회는 body() 의 잠금 밖. 다른 스레드가 조회 중이면 직전 값을 씀."""
+        out: dict[str, bool] = {}
+        for url in self._status_urls():
+            now = time.monotonic()
+            wait_for: threading.Event | None = None
+            mine: threading.Event | None = None
+            with self._status_guard:
+                entry = self._status.get(url)
+                at, usable = entry if entry else (-math.inf, False)
+                if now - at >= self.status_ttl:
+                    inflight = self._status_inflight.get(url)
+                    if inflight is None:
+                        mine = self._status_inflight[url] = threading.Event()
+                    elif entry is None:
+                        wait_for = inflight  # 콜드: 값이 없으니 조회가 끝나길 기다림
+            if wait_for is not None:
+                wait_for.wait(STATUS_TIMEOUT_S + 1)
+                with self._status_guard:
+                    usable = self._status.get(url, (0.0, False))[1]
+            if mine is not None:
+                try:
+                    usable, warn = self.status_fetch(url)
+                except Exception as e:  # noqa: BLE001
+                    LOG.warning("상태 조회 실패(%s): %s", url, e)
+                    usable, warn = False, ""
+                with self._status_guard:
+                    self._status[url] = (time.monotonic(), usable)
+                    self._status_inflight.pop(url, None)
+                    changed = self._last_warn.get(url) != warn
+                    self._last_warn[url] = warn
+                mine.set()
+                if warn and changed:
+                    LOG.warning("상태 경고(%s): %s", url, warn)  # 공개 응답에는 내지 않음
+            out[url] = usable
+        return out
+
     def body(self) -> bytes | None:
         """캐시된 JSON 응답 본문. 올바른 역할표가 한 번도 없으면 None."""
+        with self._lock:
+            if self._body is not None and time.monotonic() - self._at < self.ttl:
+                return self._body
+        status_ok = self._refresh_status()  # 잠금 밖: 느린 상태 서버가 다른 요청을 막지 않음
         with self._lock:
             now = time.monotonic()
             if self._body is not None and now - self._at < self.ttl:
@@ -253,7 +406,7 @@ class RunnerMap:
             if roles is None:
                 return None
             ready, controller_ok = self._observe()
-            mapping = pick_runners(roles, ready, controller_ok)
+            mapping = pick_runners(roles, ready, controller_ok, status_ok)
             self._note(
                 f"역할 배정: {mapping} (컨트롤러 Ready={controller_ok}, 조회 실패={ready is None})"
             )

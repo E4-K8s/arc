@@ -14,6 +14,13 @@ controller: arc-gha-rs-controller
 #     linux:
 #       candidates: [{name: arc-linux-low, namespace: arc-runners-example}]
 #       fallback: ubuntu-latest
+# 후보는 두 종류다. scale set(`{name, namespace}`) 말고 외부 상태 URL 후보 `{status_url, label}` 도 쓴다:
+#   windows:
+#     candidates: [{status_url: "http://<노드>:<포트>/status", label: win-vm}]
+#     fallback: windows-latest
+# status_url 의 GET 응답 `{usable, state, age_s, warn}` 에서 usable 이 불리언 true 이고 age_s 가 0~60 일 때만 label 을 답한다
+# (응답 4KB 상한, timeout 3초, 30초 캐시, 조회 실패·형식 오류는 fallback. warn 은 파드 로그에만 남는다).
+# ARC 컨트롤러가 죽었을 때 모두 fallback 하는 규칙은 scale set 후보에만 적용된다.
 roles:
   roles: {}
 

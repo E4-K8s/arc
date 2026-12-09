@@ -8,7 +8,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -320,3 +320,259 @@ def test_http_runners_503_when_roles_invalid_from_start(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+# ---------- status 후보(외부 상태 URL) ----------
+
+SURL = "http://node.example:9100/status"
+
+
+def status_roles(**extra) -> dict:
+    return {
+        "windows": {
+            "candidates": [server.StatusSource(SURL, "win-vm")],
+            "fallback": "windows-latest",
+        },
+        **extra,
+    }
+
+
+def body(**kw) -> bytes:
+    doc = {"usable": True, "state": "idle", "age_s": 5, **kw}
+    return json.dumps(doc).encode()
+
+
+def test_parse_status_candidate_and_errors():
+    text = json.dumps(
+        {"roles": {"windows": {"candidates": [{"status_url": SURL, "label": "win-vm"}], "fallback": "windows-latest"}}}
+    )
+    assert server.parse_roles(text)["windows"]["candidates"] == [server.StatusSource(SURL, "win-vm")]
+    for bad in (
+        {"status_url": SURL},
+        {"status_url": "ftp://x/y", "label": "a"},
+        {"status_url": SURL, "label": "a", "name": "n"},
+    ):
+        with pytest.raises(server.RolesError):
+            server.parse_roles(
+                json.dumps({"roles": {"w": {"candidates": [bad], "fallback": "x"}}})
+            )
+
+
+def test_status_usable_picks_label():
+    assert server.evaluate_status(body())[0] is True
+    assert server.pick_runners(status_roles(), frozenset(), False, {SURL: True}) == {"windows": "win-vm"}
+    assert server.pick_runners(status_roles(), frozenset(), False, {SURL: False}) == {"windows": "windows-latest"}
+
+
+def test_status_controller_down_does_not_affect_status_candidate():
+    table = status_roles(**roles(linux=(["arc-linux-low"], "ubuntu-latest")))
+    ready = server.ready_scale_sets([pod("arc-linux-low")])
+    got = server.pick_runners(table, ready, False, {SURL: True})
+    assert got == {"windows": "win-vm", "linux": "ubuntu-latest"}
+
+
+def test_scale_set_candidates_unchanged_without_status():
+    table = roles(linux=(["arc-linux-low"], "ubuntu-latest"))
+    ready = server.ready_scale_sets([pod("arc-linux-low")])
+    assert server.pick_runners(table, ready, True) == {"linux": "arc-linux-low"}
+    assert server.pick_runners(table, ready, False) == {"linux": "ubuntu-latest"}
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        body(age_s=61),
+        body(age_s=-1),
+        body(age_s="5"),
+        body(age_s=True),
+        body(age_s=None),
+        b'{"usable": true, "state": "idle"}',
+        body(usable="true"),
+        body(usable=1),
+        body(usable=False),
+        b"[]",
+        b"not json",
+        b"\xff\xfe",
+        b" " * 5000 + body(),  # 4KB 초과
+    ],
+)
+def test_status_unusable_cases(raw):
+    assert server.evaluate_status(raw)[0] is False
+
+
+def test_status_age_boundary_and_warn():
+    assert server.evaluate_status(body(age_s=60)) == (True, "")
+    assert server.evaluate_status(body(warn="eval-expiring")) == (True, "eval-expiring")
+
+
+@pytest.fixture
+def status_server():
+    state = {"body": body(), "delay": 0.0}
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            time.sleep(state["delay"])
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(state["body"])))
+            self.end_headers()
+            self.wfile.write(state["body"])
+
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    state["url"] = f"http://127.0.0.1:{srv.server_address[1]}/status"
+    yield state
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_fetch_status_over_http(status_server):
+    url = status_server["url"]
+    assert server.fetch_status(url)[0] is True
+    status_server["body"] = b" " * 5000 + body()
+    assert server.fetch_status(url)[0] is False  # 4KB 초과
+    status_server["body"] = body(usable="true")
+    assert server.fetch_status(url)[0] is False
+
+
+def test_fetch_status_connection_failure_and_timeout(status_server):
+    assert server.fetch_status("http://127.0.0.1:1/status", timeout=1) == (False, "")
+    status_server["delay"] = 1.0
+    t0 = time.monotonic()
+    assert server.fetch_status(status_server["url"], timeout=0.2) == (False, "")
+    assert time.monotonic() - t0 < 0.9
+
+
+def write_status_roles(path: Path) -> None:
+    path.write_text(
+        json.dumps(
+            {"roles": {"windows": {"candidates": [{"status_url": SURL, "label": "win-vm"}], "fallback": "windows-latest"}}}
+        ),
+        encoding="utf-8",
+    )
+
+
+def make_status_map(tmp_path: Path, fetch, status_ttl: float = 30.0, ttl: float = 10.0):
+    write_status_roles(tmp_path / "roles.json")
+    return server.RunnerMap(
+        tmp_path / "roles.json", FakeKube(), "arc-systems", "arc-gha-rs-controller",
+        ttl=ttl, status_fetch=fetch, status_ttl=status_ttl,
+    )
+
+
+def test_runner_map_status_cached_30s_and_fallback_on_failure(tmp_path):
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        return True, ""
+
+    rm = make_status_map(tmp_path, fetch, ttl=0)
+    assert json.loads(rm.body()) == {"windows": "win-vm"}  # 컨트롤러 Ready 여부와 무관
+    assert json.loads(rm.body()) == {"windows": "win-vm"}
+    assert len(calls) == 1  # 30초 캐시
+    rm._status[SURL] = (rm._status[SURL][0] - 31, True)
+    rm.status_fetch = lambda url: (False, "")
+    assert json.loads(rm.body()) == {"windows": "windows-latest"}
+
+
+def test_runner_map_fetch_exception_falls_back(tmp_path):
+    def fetch(url):
+        raise OSError("boom")
+
+    rm = make_status_map(tmp_path, fetch)
+    assert json.loads(rm.body()) == {"windows": "windows-latest"}
+
+
+def test_runner_map_slow_status_does_not_hold_lock(tmp_path):
+    entered, release = threading.Event(), threading.Event()
+
+    def fetch(url):
+        entered.set()
+        release.wait(5)
+        return True, ""
+
+    rm = make_status_map(tmp_path, fetch, ttl=100)
+    rm._body, rm._at = b'{"windows":"windows-latest"}', time.monotonic() - 101  # 만료된 캐시
+    rm._status[SURL] = (time.monotonic() - 100, False)  # 만료된 직전 값(콜드 아님)
+    slow = threading.Thread(target=rm.body)
+    slow.start()
+    assert entered.wait(5)
+    assert rm._lock.acquire(timeout=1)  # 조회 중에도 잠금은 비어 있음
+    rm._lock.release()
+    # 다른 요청은 조회 중인 URL 을 기다리지 않고 직전 값(fallback)으로 즉시 답함
+    t0 = time.monotonic()
+    assert json.loads(rm.body()) == {"windows": "windows-latest"}
+    assert time.monotonic() - t0 < 1
+    release.set()
+    slow.join(5)
+
+
+def test_runner_map_warn_logged_not_public(tmp_path, caplog):
+    rm = make_status_map(tmp_path, lambda url: (True, "eval-expiring"))
+    with caplog.at_level("WARNING", logger="arc-status"):
+        out = rm.body()
+    assert b"eval-expiring" not in out
+    assert "eval-expiring" in caplog.text
+
+
+def test_status_huge_integer_age_does_not_raise():
+    assert server.evaluate_status(b'{"usable":true,"age_s":' + b"9" * 400 + b"}")[0] is False
+    assert server.evaluate_status(b'{"usable":true,"age_s":1e999}')[0] is False
+
+
+def test_fetch_status_total_deadline_on_slow_drip():
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            try:
+                for _ in range(20):
+                    self.wfile.write(b" ")
+                    self.wfile.flush()
+                    time.sleep(0.1)
+            except OSError:
+                pass
+
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        t0 = time.monotonic()
+        res = server.fetch_status(f"http://127.0.0.1:{srv.server_address[1]}/status", timeout=0.5)
+        assert res == (False, "")
+        assert time.monotonic() - t0 < 1.2  # 소켓 단위 timeout 만이면 2초 넘게 걸림
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_runner_map_cold_cache_waits_for_inflight_fetch(tmp_path):
+    entered, release = threading.Event(), threading.Event()
+
+    def fetch(url):
+        entered.set()
+        release.wait(5)
+        return True, ""
+
+    rm = make_status_map(tmp_path, fetch, ttl=100)
+    first = threading.Thread(target=rm.body)
+    first.start()
+    assert entered.wait(5)
+    result = []
+    second = threading.Thread(target=lambda: result.append(rm.body()))
+    second.start()
+    time.sleep(0.3)
+    assert not result  # 콜드라 조회가 끝나길 기다림(fallback 을 캐시에 박지 않음)
+    release.set()
+    first.join(5)
+    second.join(5)
+    assert json.loads(result[0]) == {"windows": "win-vm"}
+    assert json.loads(rm.body()) == {"windows": "win-vm"}
