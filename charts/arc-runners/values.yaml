@@ -77,8 +77,8 @@ xs:
           emptyDir: {}
         - name: dind-externals
           emptyDir: {}
-      # 우선순위 등급은 미리 만들어 둬야 한다. 비우면 기본 0.
-      priorityClassName: optional
+      # 우선순위 등급(예 optional)은 사용하는 쪽이 만들고 values 에서 준다. 비우면 기본 0.
+      priorityClassName: ""
       resources:
         requests: {cpu: "1", memory: 2Gi}
         limits: {cpu: "1", memory: 2Gi}

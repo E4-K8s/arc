@@ -13,3 +13,5 @@ ARC(GitHub Actions Runner Controller) Helm 차트 3개(`charts/arc-controller`, 
    `arc-status` 의 리소스 이름·selector 라벨 `app: arc-status`, 역할표 ConfigMap 고정 이름 `arc-status-roles`, 러너 `runnerScaleSetName`.
 5. 커밋은 Conventional Commits, 제목은 한국어, scope 는 차트 이름. `Co-authored-by` 줄은 넣지 않는다.
 6. 릴리스: 세 차트의 `Chart.yaml` `version` 을 같은 판으로 올리고 `v<판>` 태그를 push 하면 `oci://ghcr.io/e4-k8s/charts` 로 올라간다.
+
+태그는 main 에서 CI 가 통과한 커밋에만 단다(릴리스 워크플로는 lint·package·push 만 하고 전체 검사를 다시 돌리지 않는다).

@@ -11,6 +11,10 @@
 
 권장 배치(폴더 이름 = 네임스페이스 = 릴리스 이름): 컨트롤러는 `arc-systems`, 러너는 `arc-runners-<조직>`, 상태 서비스는 `arc-status`.
 
+helm 으로 따로 설치한 ARC 를 이 차트로 옮길 때: 컨트롤러 Deployment selector 에 릴리스 이름(`app.kubernetes.io/instance`)이 들어가 불변이라,
+릴리스 이름이 다르면 제자리 교체가 되지 않습니다. 기존 릴리스를 러너 → 컨트롤러 순으로 uninstall 한 뒤 새로 설치하거나, 릴리스 이름을 기존과 같게 줍니다.
+`priorityClassName` 은 기본값이 비어 있습니다. 우선순위 등급은 사용하는 쪽이 만들고 values 에서 줍니다.
+
 ## arc-controller
 
 주요 values(`gha-runner-scale-set-controller` 아래): `fullnameOverride`(기본 `arc-gha-rs-controller`) 외 서브차트 값 전부.
