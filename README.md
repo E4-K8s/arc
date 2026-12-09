@@ -106,6 +106,11 @@ arc-status:
   ingressRoute: {enabled: true, host: arc-status.example.com}
 ```
 
+후보는 scale set(`{name, namespace}`)과 외부 상태 URL(`{status_url, label}`) 두 종류다. 상태 URL 후보는
+`GET <status_url>` 응답 `{usable, state, age_s, warn}` 에서 `usable` 이 불리언 `true` 이고 `age_s` 가 0 이상 60 이하일 때만
+`label` 을 답한다(응답 4KB 상한, timeout 3초, 30초 캐시, 조회 실패·형식 오류는 fallback, `warn` 은 파드 로그에만 남김).
+예: `candidates: [{status_url: "http://<노드>:<포트>/status", label: win-vm}]`
+
 ## 개발
 
 [AGENTS.md](AGENTS.md) 참고. arc-status 테스트: `uv run --with pytest pytest -q charts/arc-status/files/test_server.py`.
