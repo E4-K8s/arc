@@ -1,0 +1,4 @@
+# 서브차트 값은 gha-runner-scale-set-controller 아래에 둔다.
+gha-runner-scale-set-controller:
+  # 운영 Deployment·ServiceAccount 이름. arc-status 기본값, 우선순위·descheduler 정책 등이 이 이름에 의존한다.
+  fullnameOverride: arc-gha-rs-controller

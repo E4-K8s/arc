@@ -1,3 +1,108 @@
 # arc
 
-GitHub Actions Runner Controller(ARC) 용 Helm 차트 모음입니다.
+[Actions Runner Controller(ARC)](https://github.com/actions/actions-runner-controller)를 GitOps 로 운영하기 위한 Helm 차트 3개입니다.
+차트는 `oci://ghcr.io/e4-k8s/charts` 로 배포되고, 환경 값은 사용하는 쪽 values 에서 넣습니다. 세 차트는 같은 판 번호로 함께 나갑니다(태그 `v<판>`).
+
+| 차트 | 용도 |
+|---|---|
+| `arc-controller` | `gha-runner-scale-set-controller` 0.14.2 래퍼. Deployment·ServiceAccount 이름을 `arc-gha-rs-controller` 로 고정 |
+| `arc-runners` | `gha-runner-scale-set` 0.14.2 를 `xs`·`low`·`medium`·`high` 별칭으로 4번 설치(dind 사이드카 포함) |
+| `arc-status` | 워크플로의 역할(linux 등)을 지금 쓸 수 있는 러너 라벨로 바꿔 답하는 서비스 |
+
+권장 배치(폴더 이름 = 네임스페이스 = 릴리스 이름): 컨트롤러는 `arc-systems`, 러너는 `arc-runners-<조직>`, 상태 서비스는 `arc-status`.
+
+## arc-controller
+
+주요 values(`gha-runner-scale-set-controller` 아래): `fullnameOverride`(기본 `arc-gha-rs-controller`) 외 서브차트 값 전부.
+`arc-runners` 와 `arc-status` 가 이 이름을 기본값으로 가정합니다.
+
+```yaml
+# Chart.yaml
+dependencies:
+  - {name: arc-controller, version: 0.1.0, repository: oci://ghcr.io/e4-k8s/charts}
+# values.yaml (서브차트 이름 아래)
+arc-controller:
+  gha-runner-scale-set-controller: {}
+```
+
+## arc-runners
+
+별칭마다 서브차트 값이 따로입니다. 기본값에 들어 있는 것: 크기(요청=상한 — xs 1CPU/2Gi, low 2/4Gi, medium 4/8Gi,
+high CPU 요청 6·상한 8, 메모리 9Gi), `runnerScaleSetName`(`arc-linux-<별칭>`), 컨트롤러 ServiceAccount(`arc-gha-rs-controller`/`arc-systems`),
+dind 사이드카가 든 파드 템플릿, `priorityClassName: optional`.
+
+사용하는 쪽에서 넣을 값:
+
+- `<별칭>.githubConfigUrl`(필수), `<별칭>.githubConfigSecret`(기본 `arc-github-token`, 토큰 Secret 은 저장소 밖에서 만듭니다).
+- 안 쓰는 크기는 `<별칭>.enabled: false`.
+- `priorityClassName`·`nodeSelector` 는 `<별칭>.template.spec.*`.
+
+공통 값 전달: Helm 서브차트는 부모 템플릿에서 값을 받지 못하므로 4벌에 같은 값을 넣어야 합니다. 사용하는 쪽 values 파일의
+YAML 앵커로 중복을 없앱니다. 레지스트리 미러(`--registry-mirror`·`--insecure-registry`)도 dind 의 `args` 에 들어가므로
+`initContainers` 를 앵커로 한 번 적고 별칭 4곳에서 재사용합니다. 리스트는 병합이 아니라 통째로 교체됩니다.
+전체 dind 정의는 `charts/arc-runners/values.yaml` 의 `xs.template.spec.initContainers` 를 복사해 `args` 만 고칩니다.
+
+```yaml
+arc-runners:
+  common: &common
+    githubConfigUrl: https://github.com/<조직>
+    githubConfigSecret: arc-github-token
+  dindInit: &dindInit            # values.yaml 의 initContainers 를 복사하고 dockerd 에 미러 인자를 더한다
+    - {name: init-dind-externals, ...}
+    - name: dind
+      args:
+        - |
+          ...
+          exec dockerd-entrypoint.sh dockerd ... \
+            --registry-mirror=http://<미러>:5000 --insecure-registry=<미러>:5000 \
+            --mtu="$mtu" --default-network-opt=bridge=com.docker.network.driver.mtu="$mtu" "$@"
+  xs:     {<<: *common, template: {spec: {initContainers: *dindInit}}}
+  low:    {<<: *common, template: {spec: {initContainers: *dindInit}}}
+  medium: {<<: *common, template: {spec: {initContainers: *dindInit}}}
+  high:
+    <<: *common
+    template:
+      spec:
+        initContainers: *dindInit
+        priorityClassName: ci-high
+        nodeSelector: {example.com/node-group: big}
+```
+
+앵커 이름(`common`·`dindInit`)처럼 별칭이 아닌 최상위 키는 서브차트가 무시합니다.
+주의: `template.spec` 를 별칭에서 다시 적으면 기본값의 `resources` 등 나머지 키가 유지됩니다(맵은 병합). 리스트만 통째 교체됩니다.
+
+## arc-status
+
+`GET /runners` 가 `{"linux": "arc-linux-low", ...}` 처럼 역할 → `runs-on` 라벨을 답합니다. 역할마다 후보 scale set 을 앞에서부터
+보고 listener 파드와 컨트롤러가 Ready 인 첫 이름, 없으면 `fallback` 입니다. 리소스 이름은 모두 `arc-status`, selector 라벨은 `app: arc-status` 로 고정입니다.
+`server.py` 가 바뀌면 `checksum/server` 주석으로 롤링되고, 역할표 ConfigMap(`arc-status-roles`)은 이름이 고정이라 파드 재시작 없이 갱신됩니다.
+
+| values | 기본 | 설명 |
+|---|---|---|
+| `roles` | `{roles: {}}` | roles.json 내용 전체(환경 값) |
+| `arcNamespace` / `controller` | `arc-systems` / `arc-gha-rs-controller` | Role 이 생길 네임스페이스, 컨트롤러 Deployment |
+| `replicaCount`, `image`, `resources`, `nodeSelector`, `tolerations` | | 일반 값 |
+| `ingressRoute.enabled` / `.host` / `.entryPoints` | `false` / 비움 / `[websecure]` | Traefik IngressRoute |
+
+## k8s-gitops 쪽 사용 예
+
+폴더마다 `Chart.yaml`(의존성)과 `values.yaml`(서브차트 이름 아래)을 둡니다.
+
+```yaml
+# services/arc-systems/Chart.yaml            → values.yaml 은 arc-controller: {} 정도
+# services/arc-runners-<조직>/Chart.yaml     → values.yaml: 위 arc-runners 예시
+# services/arc-status/values.yaml
+arc-status:
+  roles:
+    default_namespace: arc-runners-<조직>
+    roles:
+      linux:
+        candidates: [{name: arc-linux-low, namespace: arc-runners-<조직>}]
+        fallback: ubuntu-latest
+  ingressRoute: {enabled: true, host: arc-status.example.com}
+```
+
+## 개발
+
+[AGENTS.md](AGENTS.md) 참고. arc-status 테스트: `uv run --with pytest pytest -q charts/arc-status/files/test_server.py`.
+라이선스: [MIT](LICENSE).

@@ -1,0 +1,10 @@
+apiVersion: v2
+name: arc-controller
+description: GitHub Actions Runner Controller(gha-runner-scale-set-controller)를 운영 이름 그대로 설치하는 래퍼 차트
+type: application
+version: 0.1.0
+appVersion: 0.14.2
+dependencies:
+  - name: gha-runner-scale-set-controller
+    version: 0.14.2
+    repository: oci://ghcr.io/actions/actions-runner-controller-charts

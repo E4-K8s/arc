@@ -1,0 +1,41 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Chart.yaml 판이 태그와 같은지 확인
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          want=${TAG#v}
+          for chart in arc-controller arc-runners arc-status; do
+            have=$(sed -n 's/^version: *//p' "charts/$chart/Chart.yaml")
+            [ "$have" = "$want" ] || { echo "::error::$chart 판 $have 이 태그 $want 와 다릅니다"; exit 1; }
+          done
+      - name: ghcr 로그인
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
+      - name: 묶고 올리기
+        run: |
+          set -euo pipefail
+          for chart in arc-controller arc-runners arc-status; do
+            helm dependency build "charts/$chart"
+            helm package "charts/$chart" --destination dist
+          done
+          for pkg in dist/*.tgz; do
+            helm push "$pkg" oci://ghcr.io/e4-k8s/charts
+          done

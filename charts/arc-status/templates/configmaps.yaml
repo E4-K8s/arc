@@ -1,0 +1,18 @@
+# 코드가 바뀌면 Deployment 의 checksum/server 주석이 바뀌어 파드가 롤링된다.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: arc-status-server
+data:
+  server.py: |
+{{ .Files.Get "files/server.py" | indent 4 }}
+---
+# 역할표는 이름을 고정해 제자리에서 갱신한다. 폴더 마운트라 kubelet 이 약 1분 안에 파일을 바꾸고
+# 서버가 다음 갱신(10초 캐시)에 다시 읽는다(재시작 없음). 그래서 Deployment 에 이 내용의 checksum 을 넣지 않는다.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: arc-status-roles
+data:
+  roles.json: |
+{{ .Values.roles | toPrettyJson | indent 4 }}

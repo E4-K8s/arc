@@ -1,0 +1,124 @@
+# 크기별 러너 스케일 셋 4벌. 키(xs·low·medium·high)는 서브차트 별칭이고, 값은 gha-runner-scale-set 차트의 값이다.
+# 파드 템플릿(dind 사이드카 포함)은 xs 의 template.spec 에 한 번 적고 YAML 앵커(&runnerPod)로 나머지가 재사용한다.
+# 크기(resources)와 priorityClassName·nodeSelector 만 별칭마다 다르다.
+#
+# 서브차트는 부모 템플릿으로 값을 받지 못하므로 githubConfigUrl·githubConfigSecret 과 레지스트리 미러 같은 공통 값은
+# 이 차트가 나눠 주지 못한다. 사용하는 쪽 values 에서 YAML 앵커로 4벌에 같이 넣는다(README 예시).
+#
+# 러너 파드의 자원은 파드 단위(쿠버네티스 1.34 이상)로 지정해 러너·dind·작업 컨테이너가 한 예산을 같이 쓴다.
+xs:
+  enabled: true
+  runnerScaleSetName: arc-linux-xs        # runs-on 에 쓰는 이름(라벨)
+  githubConfigUrl: ""                     # 필수. 예: https://github.com/<조직>
+  githubConfigSecret: arc-github-token    # 토큰 Secret(같은 네임스페이스)
+  # Argo CD 렌더링은 lookup 이 비므로 컨트롤러 ServiceAccount 를 명시해야 한다.
+  controllerServiceAccount:
+    name: arc-gha-rs-controller
+    namespace: arc-systems
+  template:
+    spec: &runnerPod
+      initContainers:
+        - name: init-dind-externals
+          image: ghcr.io/actions/actions-runner:latest
+          command: ["cp", "-r", "/home/runner/externals/.", "/home/runner/tmpDir/"]
+          volumeMounts:
+            - name: dind-externals
+              mountPath: /home/runner/tmpDir
+        # 차트의 containerMode.type=dind 와 같고 실행 부분만 다르다. 작업 컨테이너가 파드 cgroup 아래에서 자원 상한을
+        # 받도록 --cgroup-parent 를 주고, 파드 네트워크 MTU 를 dockerd·기본 bridge 에 전달한다.
+        # 레지스트리 미러가 필요하면 사용하는 쪽에서 이 initContainers 를 --registry-mirror·--insecure-registry 를 더해 다시 적는다.
+        - name: dind
+          image: docker:dind
+          command: ["sh", "-c"]
+          args:
+            - |
+              pod_cgroup=$(dirname "$(sed -n 's/^0:://p' /proc/self/cgroup)")
+              case "$pod_cgroup" in /?*) set -- --cgroup-parent="$pod_cgroup/docker" ;; esac
+              mtu=$(cat /sys/class/net/eth0/mtu 2>/dev/null || echo 1500)
+              exec dockerd-entrypoint.sh dockerd --host=unix:///var/run/docker.sock --group="$DOCKER_GROUP_GID" \
+                --mtu="$mtu" --default-network-opt=bridge=com.docker.network.driver.mtu="$mtu" "$@"
+          env:
+            - name: DOCKER_GROUP_GID
+              value: "123"
+          securityContext:
+            privileged: true
+          restartPolicy: Always
+          startupProbe:
+            exec:
+              command: ["docker", "info"]
+            initialDelaySeconds: 0
+            failureThreshold: 24
+            periodSeconds: 5
+          volumeMounts:
+            - name: work
+              mountPath: /home/runner/_work
+            - name: dind-sock
+              mountPath: /var/run
+            - name: dind-externals
+              mountPath: /home/runner/externals
+      containers:
+        - name: runner
+          image: ghcr.io/actions/actions-runner:latest
+          command: ["/home/runner/run.sh"]
+          env:
+            - name: DOCKER_HOST
+              value: unix:///var/run/docker.sock
+            - name: RUNNER_WAIT_FOR_DOCKER_IN_SECONDS
+              value: "120"
+          volumeMounts:
+            - name: work
+              mountPath: /home/runner/_work
+            - name: dind-sock
+              mountPath: /var/run
+      volumes:
+        - name: work
+          emptyDir: {}
+        - name: dind-sock
+          emptyDir: {}
+        - name: dind-externals
+          emptyDir: {}
+      # 우선순위 등급은 미리 만들어 둬야 한다. 비우면 기본 0.
+      priorityClassName: optional
+      resources:
+        requests: {cpu: "1", memory: 2Gi}
+        limits: {cpu: "1", memory: 2Gi}
+
+low:
+  enabled: true
+  runnerScaleSetName: arc-linux-low
+  githubConfigUrl: ""
+  githubConfigSecret: arc-github-token
+  controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
+  template:
+    spec:
+      <<: *runnerPod
+      resources:
+        requests: {cpu: "2", memory: 4Gi}
+        limits: {cpu: "2", memory: 4Gi}
+
+medium:
+  enabled: true
+  runnerScaleSetName: arc-linux-medium
+  githubConfigUrl: ""
+  githubConfigSecret: arc-github-token
+  controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
+  template:
+    spec:
+      <<: *runnerPod
+      resources:
+        requests: {cpu: "4", memory: 8Gi}
+        limits: {cpu: "4", memory: 8Gi}
+
+high:
+  enabled: true
+  runnerScaleSetName: arc-linux-high
+  githubConfigUrl: ""
+  githubConfigSecret: arc-github-token
+  controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
+  template:
+    spec:
+      <<: *runnerPod
+      # 큰 worker 의 allocatable 에 들어가게 CPU 요청은 낮추고 상한은 크게, 메모리는 요청=상한.
+      resources:
+        requests: {cpu: "6", memory: 9Gi}
+        limits: {cpu: "8", memory: 9Gi}

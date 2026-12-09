@@ -1,0 +1,77 @@
+# 표준 라이브러리만 쓰는 server.py 를 공식 python slim 이미지에 ConfigMap 으로 넣는다(이미지 빌드 없음).
+# selector 라벨(app: arc-status)은 불변 필드라 바꾸지 않는다.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: arc-status
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels: { app: arc-status }
+  template:
+    metadata:
+      labels: { app: arc-status }
+      annotations:
+        checksum/server: {{ .Files.Get "files/server.py" | sha256sum }}
+    spec:
+      serviceAccountName: arc-status
+      automountServiceAccountToken: true     # k8s API 조회(ARC 네임스페이스 읽기)
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:   # 다른 노드 선호
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels: { app: arc-status }
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{ toJson . }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{ toJson . }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: arc-status
+          image: {{ .Values.image }}
+          command:
+            - python3
+            - /app/server.py
+            - --roles
+            - /etc/arc-status/roles.json
+            - --port
+            - "8080"
+            - --arc-namespace
+            - {{ .Values.arcNamespace | quote }}
+            - --controller
+            - {{ .Values.controller | quote }}
+          env:
+            - { name: PYTHONDONTWRITEBYTECODE, value: "1" }
+            - { name: PYTHONUNBUFFERED, value: "1" }
+          ports:
+            - { name: http, containerPort: 8080 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 5
+            periodSeconds: 30
+          resources: {{ toJson .Values.resources }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: server, mountPath: /app, readOnly: true }
+            # subPath 없이 폴더로 마운트한다. subPath 면 ConfigMap 이 바뀌어도 파일이 갱신되지 않는다
+            - { name: roles, mountPath: /etc/arc-status, readOnly: true }
+      volumes:
+        - name: server
+          configMap: { name: arc-status-server }
+        - name: roles
+          configMap: { name: arc-status-roles }

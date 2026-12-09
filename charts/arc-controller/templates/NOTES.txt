@@ -1,0 +1,1 @@
+ARC 컨트롤러를 설치했습니다(Deployment arc-gha-rs-controller).

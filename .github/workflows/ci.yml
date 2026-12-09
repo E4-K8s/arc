@@ -1,0 +1,41 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  charts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: kubeconform 설치
+        run: |
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
+            | tar xz -C /usr/local/bin kubeconform
+      - name: 차트 검사
+        run: |
+          set -euo pipefail
+          for chart in arc-controller arc-runners arc-status; do
+            dir=charts/$chart
+            helm dependency build "$dir"
+            args=()
+            [ -f "$dir/ci/test-values.yaml" ] && args=(-f "$dir/ci/test-values.yaml")
+            helm lint "$dir" "${args[@]}"
+            helm template "t-$chart" "$dir" --namespace "ci-$chart" "${args[@]}" > "/tmp/$chart.yaml"
+            # CRD(AutoscalingRunnerSet·IngressRoute)는 스키마가 없어 건너뛴다
+            kubeconform -strict -summary -ignore-missing-schemas "/tmp/$chart.yaml"
+          done
+
+  arc-status-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: 파이썬 테스트
+        run: uv run --with pytest pytest -q -p no:cacheprovider charts/arc-status/files/test_server.py

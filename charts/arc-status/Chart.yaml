@@ -1,0 +1,6 @@
+apiVersion: v2
+name: arc-status
+description: GitHub Actions 역할(linux 등)을 실제 ARC 러너 라벨로 바꿔 답하는 상태 서비스(server.py)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

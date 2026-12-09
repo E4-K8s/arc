@@ -1,0 +1,5 @@
+# CI·lint 용 필수 값(실제 환경 값 아님)
+xs: {githubConfigUrl: https://github.com/example}
+low: {githubConfigUrl: https://github.com/example}
+medium: {githubConfigUrl: https://github.com/example}
+high: {githubConfigUrl: https://github.com/example}

@@ -1,0 +1,30 @@
+replicaCount: 2           # 한 파드·노드가 죽어도 응답하게
+
+image: python:3.13.18-slim
+
+# ARC 컨트롤러·listener 가 있는 네임스페이스(Role 이 여기에 생긴다)와 컨트롤러 Deployment 이름
+arcNamespace: arc-systems
+controller: arc-gha-rs-controller
+
+# 역할표 — roles.json 파일의 내용 전체를 그대로 적는다. 환경 값이라 기본은 비어 있다.
+# 역할마다 후보 scale set 을 앞에서부터 보고 listener 와 컨트롤러가 Ready 인 첫 이름, 없으면 fallback 을 답한다.
+# 예:
+#   default_namespace: arc-runners-example
+#   roles:
+#     linux:
+#       candidates: [{name: arc-linux-low, namespace: arc-runners-example}]
+#       fallback: ubuntu-latest
+roles:
+  roles: {}
+
+resources:
+  requests: {cpu: 10m, memory: 32Mi}
+  limits: {memory: 96Mi}
+
+nodeSelector: {}
+tolerations: []
+
+ingressRoute:
+  enabled: false
+  host: ""                # 예: arc-status.example.com
+  entryPoints: [websecure]

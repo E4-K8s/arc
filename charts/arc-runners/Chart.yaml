@@ -1,0 +1,27 @@
+apiVersion: v2
+name: arc-runners
+description: ARC 러너 스케일 셋(gha-runner-scale-set) 크기별 4벌(xs·low·medium·high)을 한 릴리스로 설치하는 래퍼 차트
+type: application
+version: 0.1.0
+appVersion: 0.14.2
+dependencies:
+  - name: gha-runner-scale-set
+    version: 0.14.2
+    repository: oci://ghcr.io/actions/actions-runner-controller-charts
+    alias: xs
+    condition: xs.enabled
+  - name: gha-runner-scale-set
+    version: 0.14.2
+    repository: oci://ghcr.io/actions/actions-runner-controller-charts
+    alias: low
+    condition: low.enabled
+  - name: gha-runner-scale-set
+    version: 0.14.2
+    repository: oci://ghcr.io/actions/actions-runner-controller-charts
+    alias: medium
+    condition: medium.enabled
+  - name: gha-runner-scale-set
+    version: 0.14.2
+    repository: oci://ghcr.io/actions/actions-runner-controller-charts
+    alias: high
+    condition: high.enabled

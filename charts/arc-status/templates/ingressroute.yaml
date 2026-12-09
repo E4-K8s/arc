@@ -1,0 +1,14 @@
+{{- if .Values.ingressRoute.enabled }}
+# 읽기 전용 GET /runners·/healthz 만 있고 응답은 역할 → 러너 라벨 표뿐이다. 외부 공개 여부는 호스트·미들웨어 정책에 맞춰 정한다.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: arc-status
+spec:
+  entryPoints: {{ toJson .Values.ingressRoute.entryPoints }}
+  routes:
+    - match: Host(`{{ required "ingressRoute.host 가 필요합니다" .Values.ingressRoute.host }}`)
+      kind: Rule
+      services:
+        - { name: arc-status, port: 80 }
+{{- end }}
