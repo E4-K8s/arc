@@ -110,6 +110,7 @@ arc-status:
 `GET <status_url>` 응답 `{usable, state, age_s, warn}` 에서 `usable` 이 불리언 `true` 이고 `age_s` 가 0 이상 60 이하일 때만
 `label` 을 답한다(응답 4KB 상한, timeout 3초, 30초 캐시, 조회 실패·형식 오류는 fallback, `warn` 은 파드 로그에만 남김).
 예: `candidates: [{status_url: "http://<노드>:<포트>/status", label: win-vm}]`
+usable 판정 뒤 응답에 드러나기까지 지연은 최대 약 100초입니다(age 60 + status 캐시 30 + body 캐시 10).
 
 ## 개발
 

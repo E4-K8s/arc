@@ -497,6 +497,7 @@ def test_runner_map_slow_status_does_not_hold_lock(tmp_path):
 
     rm = make_status_map(tmp_path, fetch, ttl=100)
     rm._body, rm._at = b'{"windows":"windows-latest"}', time.monotonic() - 101  # 만료된 캐시
+    rm._status[SURL] = (time.monotonic() - 100, False)  # 만료된 직전 값(콜드 아님)
     slow = threading.Thread(target=rm.body)
     slow.start()
     assert entered.wait(5)
@@ -516,3 +517,62 @@ def test_runner_map_warn_logged_not_public(tmp_path, caplog):
         out = rm.body()
     assert b"eval-expiring" not in out
     assert "eval-expiring" in caplog.text
+
+
+def test_status_huge_integer_age_does_not_raise():
+    assert server.evaluate_status(b'{"usable":true,"age_s":' + b"9" * 400 + b"}")[0] is False
+    assert server.evaluate_status(b'{"usable":true,"age_s":1e999}')[0] is False
+
+
+def test_fetch_status_total_deadline_on_slow_drip():
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            try:
+                for _ in range(20):
+                    self.wfile.write(b" ")
+                    self.wfile.flush()
+                    time.sleep(0.1)
+            except OSError:
+                pass
+
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        t0 = time.monotonic()
+        res = server.fetch_status(f"http://127.0.0.1:{srv.server_address[1]}/status", timeout=0.5)
+        assert res == (False, "")
+        assert time.monotonic() - t0 < 1.2  # 소켓 단위 timeout 만이면 2초 넘게 걸림
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_runner_map_cold_cache_waits_for_inflight_fetch(tmp_path):
+    entered, release = threading.Event(), threading.Event()
+
+    def fetch(url):
+        entered.set()
+        release.wait(5)
+        return True, ""
+
+    rm = make_status_map(tmp_path, fetch, ttl=100)
+    first = threading.Thread(target=rm.body)
+    first.start()
+    assert entered.wait(5)
+    result = []
+    second = threading.Thread(target=lambda: result.append(rm.body()))
+    second.start()
+    time.sleep(0.3)
+    assert not result  # 콜드라 조회가 끝나길 기다림(fallback 을 캐시에 박지 않음)
+    release.set()
+    first.join(5)
+    second.join(5)
+    assert json.loads(result[0]) == {"windows": "win-vm"}
+    assert json.loads(rm.body()) == {"windows": "win-vm"}

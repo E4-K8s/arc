@@ -197,7 +197,7 @@ def evaluate_status(raw: bytes) -> tuple[bool, str]:
         return False, ""
     try:
         doc = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except ValueError:  # UnicodeDecodeError·JSONDecodeError 포함
         return False, ""
     if not isinstance(doc, dict):
         return False, ""
@@ -208,7 +208,7 @@ def evaluate_status(raw: bytes) -> tuple[bool, str]:
         doc.get("usable") is True
         and isinstance(age, int | float)
         and not isinstance(age, bool)
-        and math.isfinite(age)
+        and (isinstance(age, int) or math.isfinite(age))  # 거대 정수는 float 변환 없이 비교
         and 0 <= age <= STATUS_MAX_AGE_S
     )
     return ok, warn_text
@@ -216,9 +216,20 @@ def evaluate_status(raw: bytes) -> tuple[bool, str]:
 
 def fetch_status(url: str, timeout: float = STATUS_TIMEOUT_S) -> tuple[bool, str]:
     """상태 URL GET → (usable, warn). 연결 실패·timeout·4KB 초과·형식 오류는 (False, "")."""
+    deadline = time.monotonic() + timeout  # urlopen timeout 은 소켓 연산 단위라 전체 마감을 따로 둠
     try:
         with urllib.request.urlopen(url, timeout=timeout) as resp:
-            raw = resp.read(STATUS_MAX_BYTES + 1)
+            chunks: list[bytes] = []
+            total = 0
+            while total <= STATUS_MAX_BYTES:
+                if time.monotonic() > deadline:
+                    raise TimeoutError(f"전체 {timeout}초 초과")
+                chunk = resp.read1(512)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+            raw = b"".join(chunks)
     except Exception as e:  # noqa: BLE001 — 어떤 조회 오류든 fallback
         LOG.warning("상태 조회 실패(%s): %s", url, e)
         return False, ""
@@ -294,7 +305,7 @@ class RunnerMap:
         self.status_ttl = status_ttl
         self._status: dict[str, tuple[float, bool]] = {}  # url → (조회 시각, usable)
         self._status_guard = threading.Lock()  # 딕셔너리 접근만(조회 중에는 잡지 않음)
-        self._status_inflight: set[str] = set()
+        self._status_inflight: dict[str, threading.Event] = {}
         self._last_warn: dict[str, str] = {}
 
     def _note(self, msg: str) -> None:
@@ -349,12 +360,22 @@ class RunnerMap:
         out: dict[str, bool] = {}
         for url in self._status_urls():
             now = time.monotonic()
+            wait_for: threading.Event | None = None
+            mine: threading.Event | None = None
             with self._status_guard:
-                at, usable = self._status.get(url, (-math.inf, False))
-                stale = now - at >= self.status_ttl and url not in self._status_inflight
-                if stale:
-                    self._status_inflight.add(url)
-            if stale:
+                entry = self._status.get(url)
+                at, usable = entry if entry else (-math.inf, False)
+                if now - at >= self.status_ttl:
+                    inflight = self._status_inflight.get(url)
+                    if inflight is None:
+                        mine = self._status_inflight[url] = threading.Event()
+                    elif entry is None:
+                        wait_for = inflight  # 콜드: 값이 없으니 조회가 끝나길 기다림
+            if wait_for is not None:
+                wait_for.wait(STATUS_TIMEOUT_S + 1)
+                with self._status_guard:
+                    usable = self._status.get(url, (0.0, False))[1]
+            if mine is not None:
                 try:
                     usable, warn = self.status_fetch(url)
                 except Exception as e:  # noqa: BLE001
@@ -362,9 +383,10 @@ class RunnerMap:
                     usable, warn = False, ""
                 with self._status_guard:
                     self._status[url] = (time.monotonic(), usable)
-                    self._status_inflight.discard(url)
+                    self._status_inflight.pop(url, None)
                     changed = self._last_warn.get(url) != warn
                     self._last_warn[url] = warn
+                mine.set()
                 if warn and changed:
                     LOG.warning("상태 경고(%s): %s", url, warn)  # 공개 응답에는 내지 않음
             out[url] = usable
