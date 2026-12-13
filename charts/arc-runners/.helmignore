@@ -1,1 +1,3 @@
 ci/
+files/test_win_proxy.py
+files/__pycache__/

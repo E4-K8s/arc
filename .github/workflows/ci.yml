@@ -30,6 +30,12 @@ jobs:
             helm template "t-$chart" "$dir" --namespace "ci-$chart" "${args[@]}" > "/tmp/$chart.yaml"
             # CRD(AutoscalingRunnerSet·IngressRoute)는 스키마가 없어 건너뛴다
             kubeconform -strict -summary -ignore-missing-schemas "/tmp/$chart.yaml"
+            # Windows 공용 풀 대리 파드를 켠 렌더링(arc-runners 만)
+            if [ -f "$dir/ci/win-values.yaml" ]; then
+              helm lint "$dir" -f "$dir/ci/win-values.yaml"
+              helm template "t-$chart-win" "$dir" --namespace "ci-$chart" -f "$dir/ci/win-values.yaml" > "/tmp/$chart-win.yaml"
+              kubeconform -strict -summary -ignore-missing-schemas "/tmp/$chart-win.yaml"
+            fi
           done
 
   arc-status-test:
@@ -39,3 +45,5 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - name: 파이썬 테스트
         run: uv run --with pytest pytest -q -p no:cacheprovider charts/arc-status/files/test_server.py
+      - name: 대리 파드 테스트
+        run: uv run --with pytest pytest -q -p no:cacheprovider charts/arc-runners/files/test_win_proxy.py

@@ -122,3 +122,79 @@ high:
       resources:
         requests: {cpu: "6", memory: 9Gi}
         limits: {cpu: "8", memory: 9Gi}
+
+# ---- Windows 공용 풀 대리 파드(기본 꺼짐) ----
+# winvm·winvmlarge 는 job 을 직접 돌리지 않는 대리 파드다. ARC 가 Windows job 마다 파드를 만들고 JIT 를 환경 변수
+# ACTIONS_RUNNER_INPUT_JITCONFIG 로 넘기면, 파드는 VM 풀 창구(proxmox 쪽 win-runner-broker)에 VM 을 요청하고 job 이 끝날 때까지 기다린다.
+# 스크립트는 files/win-proxy.py(표준 라이브러리 파이썬, dind 없음). 자원은 요청=상한의 작은 고정값이다.
+# 쓰려면 사용하는 쪽 values 에서 winProxy.brokerUrl 과 각 별칭의 githubConfigUrl 을 주고 enabled: true 로 켠다.
+# 창구 토큰·고정 인증서는 같은 네임스페이스의 Secret(이름 win-broker, 키 token·broker.crt)을 저장소 밖에서 만든다(README).
+# 우선순위: 쫓겨나면 안 되므로 사용하는 쪽이 선점되지 않는(preemptionPolicy: Never) 등급을 만들어 priorityClassName 으로 준다.
+winProxy:
+  brokerUrl: ""              # 필수(켤 때). 예: https://<창구 주소>:<포트>
+  pollSeconds: 10
+
+winvm:
+  enabled: false
+  runnerScaleSetName: win-vm              # runs-on 에 쓰는 이름(라벨). 기존 직접 등록 러너와 같은 라벨이라 워크플로를 고치지 않는다
+  githubConfigUrl: ""                     # 필수(켤 때)
+  githubConfigSecret: arc-github-token
+  controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
+  template:
+    metadata:
+      annotations:
+        descheduler.alpha.kubernetes.io/evict: "false"   # descheduler 가 쫓지 않게
+    spec: &winProxyPod
+      terminationGracePeriodSeconds: 30
+      priorityClassName: ""
+      securityContext: {runAsNonRoot: true, runAsUser: 65534}
+      containers:
+        - name: runner
+          image: python:3.13-alpine
+          command: ["python3", "-u", "/scripts/win-proxy.py"]
+          env:
+            - {name: WIN_SIZE, value: low}
+            - name: RUNNER_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+          envFrom:
+            - configMapRef: {name: win-proxy-config}
+          volumeMounts:
+            - {name: script, mountPath: /scripts, readOnly: true}
+            - {name: broker, mountPath: /etc/win-broker, readOnly: true}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 50m, memory: 64Mi}
+      volumes:
+        - name: script
+          configMap: {name: win-proxy-script}
+        - name: broker
+          secret: {secretName: win-broker}
+
+winvmlarge:
+  enabled: false
+  runnerScaleSetName: win-vm-large
+  githubConfigUrl: ""
+  githubConfigSecret: arc-github-token
+  controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
+  template:
+    metadata:
+      annotations:
+        descheduler.alpha.kubernetes.io/evict: "false"
+    spec:
+      <<: *winProxyPod
+      containers:
+        - name: runner
+          image: python:3.13-alpine
+          command: ["python3", "-u", "/scripts/win-proxy.py"]
+          env:
+            - {name: WIN_SIZE, value: large}
+            - name: RUNNER_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+          envFrom:
+            - configMapRef: {name: win-proxy-config}
+          volumeMounts:
+            - {name: script, mountPath: /scripts, readOnly: true}
+            - {name: broker, mountPath: /etc/win-broker, readOnly: true}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 50m, memory: 64Mi}

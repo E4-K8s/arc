@@ -6,7 +6,7 @@
 | 차트 | 용도 |
 |---|---|
 | `arc-controller` | `gha-runner-scale-set-controller` 0.14.2 래퍼. Deployment·ServiceAccount 이름을 `arc-gha-rs-controller` 로 고정 |
-| `arc-runners` | `gha-runner-scale-set` 0.14.2 를 `xs`·`low`·`medium`·`high` 별칭으로 4번 설치(dind 사이드카 포함) |
+| `arc-runners` | `gha-runner-scale-set` 0.14.2 를 `xs`·`low`·`medium`·`high` 별칭으로 4번 설치(dind 사이드카 포함). 꺼 둔 채로 쓰는 Windows 공용 풀 대리 파드 `winvm`·`winvmlarge` 2벌도 포함 |
 | `arc-status` | 워크플로의 역할(linux 등)을 지금 쓸 수 있는 러너 라벨로 바꿔 답하는 서비스 |
 
 권장 배치(폴더 이름 = 네임스페이스 = 릴리스 이름): 컨트롤러는 `arc-systems`, 러너는 `arc-runners-<조직>`, 상태 서비스는 `arc-status`.
@@ -75,6 +75,19 @@ arc-runners:
 앵커 이름(`common`·`dindInit`)처럼 별칭이 아닌 최상위 키는 서브차트가 무시합니다.
 주의: `template.spec` 를 별칭에서 다시 적으면 기본값의 `resources` 등 나머지 키가 유지됩니다(맵은 병합). 리스트만 통째 교체됩니다.
 
+### Windows 공용 풀 대리 파드(`winvm`·`winvmlarge`, 기본 꺼짐)
+
+기본값은 `enabled: false` 라 켜지 않은 사용자의 렌더링은 그대로입니다. 켜면 scale set `win-vm`·`win-vm-large` 가 생기고, ARC 가 Windows job 마다 만드는 파드가 job 을 직접 돌리지 않고
+**대리**로 VM 풀 창구에 VM 을 요청합니다(JIT 는 파드 환경 변수 `ACTIONS_RUNNER_INPUT_JITCONFIG` 로 받아 창구로만 보내고 로그·명령줄에 남기지 않음). 스크립트는 `files/win-proxy.py`(표준 라이브러리 파이썬,
+dind 없음, 파드는 CPU 50m·메모리 64Mi 요청=상한). SIGTERM 에는 종료 코드 0 으로 끝나고(ARC 가 정상 종료로 봄), 같은 러너 이름(파드 이름)의 재요청은 쓰던 VM 에 이어 붙습니다.
+배정의 끝은 VM 안 러너가 정하므로 파드가 없어져도 job 이 도는 VM 은 꺼지지 않습니다. 환경 값은 저장소에 없고 사용하는 쪽에서 줍니다.
+
+- `winProxy.brokerUrl`(필수), `winProxy.pollSeconds`(기본 10), `winvm.enabled`·`winvmlarge.enabled`, 각 별칭의 `githubConfigUrl`(필수).
+- 같은 네임스페이스에 Secret `win-broker`(키 `token`: 창구 전용 토큰, `broker.crt`: 창구 인증서 PEM — SHA-256 으로 고정)를 저장소 밖에서 만듭니다.
+- 선점되지 않는(`preemptionPolicy: Never`) 우선순위 등급을 사용하는 쪽이 만들어 `winvm.template.spec.priorityClassName`(및 `winvmlarge`)로 줍니다. descheduler 제외 주석은 기본값에 들어 있습니다.
+- 라벨(`win-vm`·`win-vm-large`)이 기존 직접 등록 러너와 같아 워크플로를 고치지 않습니다.
+- 값 이름에 하이픈을 피하려 별칭은 `winvm`·`winvmlarge`, scale set 이름(`runnerScaleSetName`)은 `win-vm`·`win-vm-large` 입니다. ConfigMap `win-proxy-script`·`win-proxy-config` 이름은 고정입니다.
+
 ## arc-status
 
 `GET /runners` 가 `{"linux": "arc-linux-low", ...}` 처럼 역할 → `runs-on` 라벨을 답합니다. 역할마다 후보 scale set 을 앞에서부터
@@ -114,5 +127,5 @@ usable 판정 뒤 응답에 드러나기까지 지연은 최대 약 100초입니
 
 ## 개발
 
-[AGENTS.md](AGENTS.md) 참고. arc-status 테스트: `uv run --with pytest pytest -q charts/arc-status/files/test_server.py`.
+[AGENTS.md](AGENTS.md) 참고. arc-status 테스트: `uv run --with pytest pytest -q charts/arc-status/files/test_server.py`, 대리 파드 테스트: `uv run --with pytest pytest -q charts/arc-runners/files/test_win_proxy.py`.
 라이선스: [MIT](LICENSE).

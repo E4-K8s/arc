@@ -1,0 +1,19 @@
+{{- if or .Values.winvm.enabled .Values.winvmlarge.enabled }}
+# Windows 공용 풀 대리 파드가 쓰는 스크립트와 설정(창구 주소). 토큰·인증서는 Secret win-broker 를 저장소 밖에서 만든다.
+# 이름은 서브차트 values(winvm·winvmlarge 의 template)가 literal 로 가리키므로 고정이다.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: win-proxy-script
+data:
+  win-proxy.py: |
+{{ .Files.Get "files/win-proxy.py" | indent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: win-proxy-config
+data:
+  BROKER_URL: {{ required "winProxy.brokerUrl 이 필요합니다(Windows 공용 풀 창구 주소)" .Values.winProxy.brokerUrl | quote }}
+  POLL_SECONDS: {{ .Values.winProxy.pollSeconds | quote }}
+{{- end }}
