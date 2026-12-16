@@ -1,8 +1,10 @@
 # CI·lint 용: Windows 공용 풀 대리 파드를 켠 렌더링(실제 환경 값 아님)
-xs: {githubConfigUrl: https://github.com/example}
 low: {githubConfigUrl: https://github.com/example}
 medium: {githubConfigUrl: https://github.com/example}
-high: {githubConfigUrl: https://github.com/example}
+large: {githubConfigUrl: https://github.com/example}
+xlarge: {enabled: true, githubConfigUrl: https://github.com/example}
 winProxy: {brokerUrl: "https://broker.example:8300"}
-winvm: {enabled: true, githubConfigUrl: https://github.com/example}
-winvmlarge: {enabled: true, githubConfigUrl: https://github.com/example}
+winlow: {enabled: true, githubConfigUrl: https://github.com/example}
+winmedium: {enabled: true, githubConfigUrl: https://github.com/example}
+winlarge: {enabled: true, githubConfigUrl: https://github.com/example}
+winxlarge: {enabled: true, githubConfigUrl: https://github.com/example}

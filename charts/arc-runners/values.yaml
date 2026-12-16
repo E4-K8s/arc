@@ -1,14 +1,14 @@
-# 크기별 러너 스케일 셋 4벌. 키(xs·low·medium·high)는 서브차트 별칭이고, 값은 gha-runner-scale-set 차트의 값이다.
-# 파드 템플릿(dind 사이드카 포함)은 xs 의 template.spec 에 한 번 적고 YAML 앵커(&runnerPod)로 나머지가 재사용한다.
+# 크기별 러너 스케일 셋 Linux 4벌(low·medium·large·xlarge) + Windows 4벌(winlow·winmedium·winlarge·winxlarge).
+# 파드 템플릿(dind 사이드카 포함)은 low 의 template.spec 에 한 번 적고 YAML 앵커(&runnerPod)로 나머지가 재사용한다.
 # 크기(resources)와 priorityClassName·nodeSelector 만 별칭마다 다르다.
 #
 # 서브차트는 부모 템플릿으로 값을 받지 못하므로 githubConfigUrl·githubConfigSecret 과 레지스트리 미러 같은 공통 값은
 # 이 차트가 나눠 주지 못한다. 사용하는 쪽 values 에서 YAML 앵커로 4벌에 같이 넣는다(README 예시).
 #
 # 러너 파드의 자원은 파드 단위(쿠버네티스 1.34 이상)로 지정해 러너·dind·작업 컨테이너가 한 예산을 같이 쓴다.
-xs:
+low:
   enabled: true
-  runnerScaleSetName: arc-linux-xs        # runs-on 에 쓰는 이름(라벨)
+  runnerScaleSetName: arc-linux-low       # runs-on 에 쓰는 이름(라벨)
   githubConfigUrl: ""                     # 필수. 예: https://github.com/<조직>
   githubConfigSecret: arc-github-token    # 토큰 Secret(같은 네임스페이스)
   # Argo CD 렌더링은 lookup 이 비므로 컨트롤러 ServiceAccount 를 명시해야 한다.
@@ -80,19 +80,6 @@ xs:
       # 우선순위 등급(예 optional)은 사용하는 쪽이 만들고 values 에서 준다. 비우면 기본 0.
       priorityClassName: ""
       resources:
-        requests: {cpu: "1", memory: 2Gi}
-        limits: {cpu: "1", memory: 2Gi}
-
-low:
-  enabled: true
-  runnerScaleSetName: arc-linux-low
-  githubConfigUrl: ""
-  githubConfigSecret: arc-github-token
-  controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
-  template:
-    spec:
-      <<: *runnerPod
-      resources:
         requests: {cpu: "2", memory: 4Gi}
         limits: {cpu: "2", memory: 4Gi}
 
@@ -109,9 +96,9 @@ medium:
         requests: {cpu: "4", memory: 8Gi}
         limits: {cpu: "4", memory: 8Gi}
 
-high:
+large:
   enabled: true
-  runnerScaleSetName: arc-linux-high
+  runnerScaleSetName: arc-linux-large
   githubConfigUrl: ""
   githubConfigSecret: arc-github-token
   controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
@@ -123,8 +110,21 @@ high:
         requests: {cpu: "6", memory: 9Gi}
         limits: {cpu: "8", memory: 9Gi}
 
+xlarge:
+  enabled: false
+  runnerScaleSetName: arc-linux-xlarge
+  githubConfigUrl: ""
+  githubConfigSecret: arc-github-token
+  controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
+  template:
+    spec:
+      <<: *runnerPod
+      resources:
+        requests: {cpu: "10", memory: 12Gi}
+        limits: {cpu: "14", memory: 12Gi}
+
 # ---- Windows 공용 풀 대리 파드(기본 꺼짐) ----
-# winvm·winvmlarge 는 job 을 직접 돌리지 않는 대리 파드다. ARC 가 Windows job 마다 파드를 만들고 JIT 를 환경 변수
+# winlow·winmedium·winlarge·winxlarge 는 job 을 직접 돌리지 않는 대리 파드다. ARC 가 Windows job 마다 파드를 만들고 JIT 를 환경 변수
 # ACTIONS_RUNNER_INPUT_JITCONFIG 로 넘기면, 파드는 VM 풀 창구(proxmox 쪽 win-runner-broker)에 VM 을 요청하고 job 이 끝날 때까지 기다린다.
 # 스크립트는 files/win-proxy.py(표준 라이브러리 파이썬, dind 없음). 자원은 요청=상한의 작은 고정값이다.
 # 쓰려면 사용하는 쪽 values 에서 winProxy.brokerUrl 과 각 별칭의 githubConfigUrl 을 주고 enabled: true 로 켠다.
@@ -134,9 +134,9 @@ winProxy:
   brokerUrl: ""              # 필수(켤 때). 예: https://<창구 주소>:<포트>
   pollSeconds: 10
 
-winvm:
+winlow:
   enabled: false
-  runnerScaleSetName: win-vm              # runs-on 에 쓰는 이름(라벨). 기존 직접 등록 러너와 같은 라벨이라 워크플로를 고치지 않는다
+  runnerScaleSetName: vm-windows-low
   githubConfigUrl: ""                     # 필수(켤 때)
   githubConfigSecret: arc-github-token
   controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
@@ -170,9 +170,38 @@ winvm:
         - name: broker
           secret: {secretName: win-broker}
 
-winvmlarge:
+winmedium:
   enabled: false
-  runnerScaleSetName: win-vm-large
+  runnerScaleSetName: vm-windows-medium
+  githubConfigUrl: ""
+  githubConfigSecret: arc-github-token
+  controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
+  template:
+    metadata:
+      annotations:
+        descheduler.alpha.kubernetes.io/evict: "false"
+    spec:
+      <<: *winProxyPod
+      containers:
+        - name: runner
+          image: python:3.13-alpine
+          command: ["python3", "-u", "/scripts/win-proxy.py"]
+          env:
+            - {name: WIN_SIZE, value: medium}
+            - name: RUNNER_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+          envFrom:
+            - configMapRef: {name: win-proxy-config}
+          volumeMounts:
+            - {name: script, mountPath: /scripts, readOnly: true}
+            - {name: broker, mountPath: /etc/win-broker, readOnly: true}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 50m, memory: 64Mi}
+
+winlarge:
+  enabled: false
+  runnerScaleSetName: vm-windows-large
   githubConfigUrl: ""
   githubConfigSecret: arc-github-token
   controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
@@ -188,6 +217,35 @@ winvmlarge:
           command: ["python3", "-u", "/scripts/win-proxy.py"]
           env:
             - {name: WIN_SIZE, value: large}
+            - name: RUNNER_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+          envFrom:
+            - configMapRef: {name: win-proxy-config}
+          volumeMounts:
+            - {name: script, mountPath: /scripts, readOnly: true}
+            - {name: broker, mountPath: /etc/win-broker, readOnly: true}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 50m, memory: 64Mi}
+
+winxlarge:
+  enabled: false
+  runnerScaleSetName: vm-windows-xlarge
+  githubConfigUrl: ""
+  githubConfigSecret: arc-github-token
+  controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
+  template:
+    metadata:
+      annotations:
+        descheduler.alpha.kubernetes.io/evict: "false"
+    spec:
+      <<: *winProxyPod
+      containers:
+        - name: runner
+          image: python:3.13-alpine
+          command: ["python3", "-u", "/scripts/win-proxy.py"]
+          env:
+            - {name: WIN_SIZE, value: xlarge}
             - name: RUNNER_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
           envFrom:
