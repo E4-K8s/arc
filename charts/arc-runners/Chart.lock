@@ -1,27 +1,27 @@
 dependencies:
 - name: gha-runner-scale-set
   repository: oci://ghcr.io/actions/actions-runner-controller-charts
-  version: 0.14.2
+  version: 0.15.1
 - name: gha-runner-scale-set
   repository: oci://ghcr.io/actions/actions-runner-controller-charts
-  version: 0.14.2
+  version: 0.15.1
 - name: gha-runner-scale-set
   repository: oci://ghcr.io/actions/actions-runner-controller-charts
-  version: 0.14.2
+  version: 0.15.1
 - name: gha-runner-scale-set
   repository: oci://ghcr.io/actions/actions-runner-controller-charts
-  version: 0.14.2
+  version: 0.15.1
 - name: gha-runner-scale-set
   repository: oci://ghcr.io/actions/actions-runner-controller-charts
-  version: 0.14.2
+  version: 0.15.1
 - name: gha-runner-scale-set
   repository: oci://ghcr.io/actions/actions-runner-controller-charts
-  version: 0.14.2
+  version: 0.15.1
 - name: gha-runner-scale-set
   repository: oci://ghcr.io/actions/actions-runner-controller-charts
-  version: 0.14.2
+  version: 0.15.1
 - name: gha-runner-scale-set
   repository: oci://ghcr.io/actions/actions-runner-controller-charts
-  version: 0.14.2
-digest: sha256:d381a618e8b0e312e2d0555e366985f451154ccef191386754afd2a6451342af
-generated: "2026-12-17T07:07:25.524518512+09:00"
+  version: 0.15.1
+digest: sha256:bacf13657c1b3f2810e9c147aa0c2e03577fa0cc8c76fb2d35f23a11007c9624
+generated: "2026-12-21T14:55:11.671983552+09:00"

@@ -15,6 +15,13 @@ low:
   controllerServiceAccount:
     name: arc-gha-rs-controller
     namespace: arc-systems
+  listenerTemplate: &listenerTemplate
+    spec:
+      containers:
+        - name: listener
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 100m, memory: 128Mi}
   template:
     spec: &runnerPod
       initContainers:
@@ -89,6 +96,7 @@ medium:
   githubConfigUrl: ""
   githubConfigSecret: arc-github-token
   controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
+  listenerTemplate: *listenerTemplate
   template:
     spec:
       <<: *runnerPod
@@ -102,6 +110,7 @@ large:
   githubConfigUrl: ""
   githubConfigSecret: arc-github-token
   controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
+  listenerTemplate: *listenerTemplate
   template:
     spec:
       <<: *runnerPod
@@ -116,6 +125,7 @@ xlarge:
   githubConfigUrl: ""
   githubConfigSecret: arc-github-token
   controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
+  listenerTemplate: *listenerTemplate
   template:
     spec:
       <<: *runnerPod
@@ -140,6 +150,7 @@ winlow:
   githubConfigUrl: ""                     # 필수(켤 때)
   githubConfigSecret: arc-github-token
   controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
+  listenerTemplate: *listenerTemplate
   template:
     metadata:
       annotations:
@@ -176,6 +187,7 @@ winmedium:
   githubConfigUrl: ""
   githubConfigSecret: arc-github-token
   controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
+  listenerTemplate: *listenerTemplate
   template:
     metadata:
       annotations:
@@ -205,6 +217,7 @@ winlarge:
   githubConfigUrl: ""
   githubConfigSecret: arc-github-token
   controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
+  listenerTemplate: *listenerTemplate
   template:
     metadata:
       annotations:
@@ -234,6 +247,7 @@ winxlarge:
   githubConfigUrl: ""
   githubConfigSecret: arc-github-token
   controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
+  listenerTemplate: *listenerTemplate
   template:
     metadata:
       annotations:
