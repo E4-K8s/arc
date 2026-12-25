@@ -72,6 +72,27 @@ def test_given_unreachable_broker_when_life_exceeded_then_exit_zero() -> None:
     assert code == 0 and clock.t > wp.MAX_LIFE_S
 
 
+@pytest.mark.parametrize(("value", "expected"), [(None, 6.5 * 3600), ("72", 72 * 3600), ("0.5", 1800.0)])
+def test_given_max_life_env_when_starting_then_seconds_passed_to_run(tmp_path, monkeypatch, value, expected) -> None:
+    seen = {}
+    monkeypatch.setattr(wp, "run", lambda *a, **k: seen.update(k) or 0)
+    env = _env(tmp_path) if value is None else _env(tmp_path, MAX_LIFE_HOURS=value)
+    assert wp.main(env) == 0 and seen["max_life_s"] == expected
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "abc", "nan", "inf"])
+def test_given_invalid_max_life_when_starting_then_exit_one(tmp_path, monkeypatch, value) -> None:
+    monkeypatch.setattr(wp, "run", lambda *a, **k: 0)  # 검증이 빠져도 실제 대기 루프에 들어가지 않게
+    assert wp.main(_env(tmp_path, MAX_LIFE_HOURS=value)) == 1
+
+
+def test_given_longer_max_life_when_broker_unreachable_then_waits_that_long() -> None:
+    clock = Clock()
+    assert wp.run(FakeClient([OSError("x")] * 100000), "pod-a", "2xlarge", JIT, 10,
+                  sleep=clock.sleep, clock=clock, max_life_s=72 * 3600) == 0
+    assert clock.t > 72 * 3600
+
+
 def test_given_auth_failure_when_three_times_then_exit_one_without_secrets(capsys) -> None:
     c = FakeClient([(401, {})] * 5)
     with pytest.raises(wp.Fatal) as e:

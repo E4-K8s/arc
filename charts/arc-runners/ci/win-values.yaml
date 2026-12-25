@@ -8,3 +8,4 @@ winlow: {enabled: true, githubConfigUrl: https://github.com/example}
 winmedium: {enabled: true, githubConfigUrl: https://github.com/example}
 winlarge: {enabled: true, githubConfigUrl: https://github.com/example}
 winxlarge: {enabled: true, githubConfigUrl: https://github.com/example}
+win2xlarge: {enabled: true, githubConfigUrl: https://github.com/example}

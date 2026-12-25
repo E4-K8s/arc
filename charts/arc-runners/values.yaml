@@ -1,4 +1,4 @@
-# 크기별 러너 스케일 셋 Linux 4벌(low·medium·large·xlarge) + Windows 4벌(winlow·winmedium·winlarge·winxlarge).
+# 크기별 러너 스케일 셋 Linux 4벌(low·medium·large·xlarge) + Windows 5벌(winlow·winmedium·winlarge·winxlarge·win2xlarge).
 # 파드 템플릿(dind 사이드카 포함)은 low 의 template.spec 에 한 번 적고 YAML 앵커(&runnerPod)로 나머지가 재사용한다.
 # 크기(resources)와 priorityClassName·nodeSelector 만 별칭마다 다르다.
 #
@@ -134,7 +134,7 @@ xlarge:
         limits: {cpu: "14", memory: 12Gi}
 
 # ---- Windows 공용 풀 대리 파드(기본 꺼짐) ----
-# winlow·winmedium·winlarge·winxlarge 는 job 을 직접 돌리지 않는 대리 파드다. ARC 가 Windows job 마다 파드를 만들고 JIT 를 환경 변수
+# winlow·winmedium·winlarge·winxlarge·win2xlarge 는 job 을 직접 돌리지 않는 대리 파드다. ARC 가 Windows job 마다 파드를 만들고 JIT 를 환경 변수
 # ACTIONS_RUNNER_INPUT_JITCONFIG 로 넘기면, 파드는 VM 풀 창구(proxmox 쪽 win-runner-broker)에 VM 을 요청하고 job 이 끝날 때까지 기다린다.
 # 스크립트는 files/win-proxy.py(표준 라이브러리 파이썬, dind 없음). 자원은 요청=상한의 작은 고정값이다.
 # 쓰려면 사용하는 쪽 values 에서 winProxy.brokerUrl 과 각 별칭의 githubConfigUrl 을 주고 enabled: true 로 켠다.
@@ -143,6 +143,7 @@ xlarge:
 winProxy:
   brokerUrl: ""              # 필수(켤 때). 예: https://<창구 주소>:<포트>
   pollSeconds: 10
+  maxLifeHours: 6.5         # 대리 파드 최대 수명(모든 크기 공통). 창구의 작업 상한과 대기 시간보다 길게
 
 winlow:
   enabled: false
@@ -260,6 +261,36 @@ winxlarge:
           command: ["python3", "-u", "/scripts/win-proxy.py"]
           env:
             - {name: WIN_SIZE, value: xlarge}
+            - name: RUNNER_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+          envFrom:
+            - configMapRef: {name: win-proxy-config}
+          volumeMounts:
+            - {name: script, mountPath: /scripts, readOnly: true}
+            - {name: broker, mountPath: /etc/win-broker, readOnly: true}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 50m, memory: 64Mi}
+
+win2xlarge:
+  enabled: false
+  runnerScaleSetName: vm-windows-2xlarge
+  githubConfigUrl: ""
+  githubConfigSecret: arc-github-token
+  controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
+  listenerTemplate: *listenerTemplate
+  template:
+    metadata:
+      annotations:
+        descheduler.alpha.kubernetes.io/evict: "false"
+    spec:
+      <<: *winProxyPod
+      containers:
+        - name: runner
+          image: python:3.13-alpine
+          command: ["python3", "-u", "/scripts/win-proxy.py"]
+          env:
+            - {name: WIN_SIZE, value: 2xlarge}
             - name: RUNNER_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
           envFrom:

@@ -4,13 +4,14 @@
 표준 라이브러리만 쓴다. 입력(환경 변수 또는 마운트 파일, 저장소에는 값이 없음):
   ACTIONS_RUNNER_INPUT_JITCONFIG  ARC 가 넣는 일회용 러너 등록 정보(JIT). 로그·예외·명령줄 어디에도 남기지 않는다
   RUNNER_NAME                     러너 이름(파드 이름). 같은 이름으로 다시 요청하면 쓰던 VM 에 이어 붙는다
-  WIN_SIZE                        low | large
+  WIN_SIZE                        low | medium | large | xlarge | 2xlarge
   BROKER_URL                      https://<창구 주소>:<포트>
   BROKER_TOKEN_FILE               전용 토큰 파일(기본 /etc/win-broker/token)
   BROKER_CERT_FILE                창구의 고정 인증서 PEM(기본 /etc/win-broker/broker.crt, SHA-256 으로 고정)
   POLL_SECONDS                    창구에 신호를 보내는 간격(기본 10)
+  MAX_LIFE_HOURS                  파드 최대 수명(기본 6.5). 창구의 작업 상한보다 길게
 동작: 창구에 POST /v1/request 를 주기적으로 보낸다(신호). state 가 done 이면 종료 코드 0. SIGTERM 도 0 으로 끝낸다(ARC 가 정상 종료로 봄).
-창구에 닿지 않아도 계속 재시도하고(VM 안 job 은 창구와 무관하게 돈다), 인증 실패·요청 거절만 1 로 끝낸다. 파드 최대 수명은 6시간 30분.
+창구에 닿지 않아도 계속 재시도하고(VM 안 job 은 창구와 무관하게 돈다), 인증 실패·요청 거절만 1 로 끝낸다.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import hashlib
 import hmac
 import http.client
 import json
+import math
 import os
 import signal
 import ssl
@@ -84,7 +86,7 @@ class Client:
 
 
 def run(client: Client, runner: str, size: str, jit: str, poll_s: float,
-        sleep=time.sleep, clock=time.monotonic) -> int:
+        sleep=time.sleep, clock=time.monotonic, max_life_s: float = MAX_LIFE_S) -> int:
     """창구와 대화한다. 반환값이 종료 코드. 취소(SIGTERM)는 SystemExit(0) 로 빠져나간다."""
     start = clock()
     last = None
@@ -92,7 +94,7 @@ def run(client: Client, runner: str, size: str, jit: str, poll_s: float,
     auth_fail = 0
     net_fail = 0
     while True:
-        if clock() - start > MAX_LIFE_S:
+        if clock() - start > max_life_s:
             log("최대 수명 초과: 정상 종료(0)")
             return 0
         try:
@@ -138,6 +140,9 @@ def main(env: dict[str, str] | None = None) -> int:
         token = open(env.get("BROKER_TOKEN_FILE", "/etc/win-broker/token"), encoding="utf-8").read().strip()
         fp = cert_fingerprint(open(env.get("BROKER_CERT_FILE", "/etc/win-broker/broker.crt"), encoding="utf-8").read())
         poll = float(env.get("POLL_SECONDS", "10"))
+        life_h = float(env.get("MAX_LIFE_HOURS", "6.5"))
+        if not (math.isfinite(life_h) and life_h > 0):
+            raise ValueError
     except (KeyError, OSError, ValueError) as e:
         log(f"설정 오류: {type(e).__name__} {e if isinstance(e, KeyError) else ''}".rstrip())
         return 1
@@ -152,7 +157,7 @@ def main(env: dict[str, str] | None = None) -> int:
     signal.signal(signal.SIGTERM, on_term)
     signal.signal(signal.SIGINT, on_term)
     try:
-        return run(Client(url, token, fp), runner, size, jit, poll)
+        return run(Client(url, token, fp), runner, size, jit, poll, max_life_s=life_h * 3600)
     except Fatal as e:
         log(str(e))
         return 1
