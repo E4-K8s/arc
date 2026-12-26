@@ -4,7 +4,8 @@
 표준 라이브러리만 쓴다. 입력(환경 변수 또는 마운트 파일, 저장소에는 값이 없음):
   ACTIONS_RUNNER_INPUT_JITCONFIG  ARC 가 넣는 일회용 러너 등록 정보(JIT). 로그·예외·명령줄 어디에도 남기지 않는다
   RUNNER_NAME                     러너 이름(파드 이름). 같은 이름으로 다시 요청하면 쓰던 VM 에 이어 붙는다
-  WIN_SIZE                        low | medium | large | xlarge | 2xlarge
+  WIN_SIZE                        등급 이름(low | medium | large | xlarge | 2xlarge | 새 등급). 있으면 이것을 쓴다
+  WIN_SCALE_SET_NAME              WIN_SIZE 가 없을 때: 파드 라벨 actions.github.com/scale-set-name(vm-windows-<등급>)에서 등급을 읽는다
   BROKER_URL                      https://<창구 주소>:<포트>
   BROKER_TOKEN_FILE               전용 토큰 파일(기본 /etc/win-broker/token)
   BROKER_CERT_FILE                창구의 고정 인증서 PEM(기본 /etc/win-broker/broker.crt, SHA-256 으로 고정)
@@ -129,13 +130,29 @@ def run(client: Client, runner: str, size: str, jit: str, poll_s: float,
         sleep(poll_s)
 
 
+SET_PREFIX = "vm-windows-"
+
+
+def tier_from_env(env: dict[str, str]) -> str:
+    """WIN_SIZE 가 있으면 그대로, 없으면 WIN_SCALE_SET_NAME 의 vm-windows- 뒤. 둘 다 없거나 접두어가 아니면 ValueError."""
+    size = env.get("WIN_SIZE", "").strip()
+    if size:
+        return size
+    name = env.get("WIN_SCALE_SET_NAME", "").strip()
+    if not name:
+        raise ValueError("등급을 알 수 없음: WIN_SIZE 도 WIN_SCALE_SET_NAME 도 없음")
+    if not name.startswith(SET_PREFIX) or len(name) == len(SET_PREFIX):
+        raise ValueError(f"WIN_SCALE_SET_NAME 이 {SET_PREFIX}<등급> 형식이 아님: {name[:40]}")
+    return name[len(SET_PREFIX):]
+
+
 def main(env: dict[str, str] | None = None) -> int:
     env = dict(os.environ) if env is None else env
     jit = env.pop("ACTIONS_RUNNER_INPUT_JITCONFIG", "")
     os.environ.pop("ACTIONS_RUNNER_INPUT_JITCONFIG", None)
     try:
         runner = env["RUNNER_NAME"]
-        size = env["WIN_SIZE"]
+        size = tier_from_env(env)
         url = env["BROKER_URL"]
         token = open(env.get("BROKER_TOKEN_FILE", "/etc/win-broker/token"), encoding="utf-8").read().strip()
         fp = cert_fingerprint(open(env.get("BROKER_CERT_FILE", "/etc/win-broker/broker.crt"), encoding="utf-8").read())
@@ -144,7 +161,7 @@ def main(env: dict[str, str] | None = None) -> int:
         if not (math.isfinite(life_h) and life_h > 0):
             raise ValueError
     except (KeyError, OSError, ValueError) as e:
-        log(f"설정 오류: {type(e).__name__} {e if isinstance(e, KeyError) else ''}".rstrip())
+        log(f"설정 오류: {type(e).__name__} {e if isinstance(e, (KeyError, ValueError)) else ''}".rstrip())
         return 1
     if not jit:
         log("ACTIONS_RUNNER_INPUT_JITCONFIG 가 비어 있음")

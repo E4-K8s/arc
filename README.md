@@ -6,7 +6,7 @@
 | 차트 | 용도 |
 |---|---|
 | `arc-controller` | `gha-runner-scale-set-controller` 0.14.2 래퍼. Deployment·ServiceAccount 이름을 `arc-gha-rs-controller` 로 고정 |
-| `arc-runners` | `gha-runner-scale-set` 0.14.2 를 Linux 4벌(`low`·`medium`·`large`·`xlarge`)과 Windows 공용 풀 대리 파드 5벌(`winlow`·`winmedium`·`winlarge`·`winxlarge`·`win2xlarge`)로 설치 |
+| `arc-runners` | `gha-runner-scale-set` 0.14.2 를 Linux 4벌(`low`·`medium`·`large`·`xlarge`)과 Windows 공용 풀 대리 파드 5벌(`winlow`·`winmedium`·`winlarge`·`winxlarge`·`win2xlarge`)과 예비 5벌(`winextra1`~`winextra5`, 기본 꺼짐)로 설치 |
 | `arc-status` | 워크플로의 역할(linux 등)을 지금 쓸 수 있는 러너 라벨로 바꿔 답하는 서비스 |
 
 권장 배치(폴더 이름 = 네임스페이스 = 릴리스 이름): 컨트롤러는 `arc-systems`, 러너는 `arc-runners-<조직>`, 상태 서비스는 `arc-status`.
@@ -86,6 +86,7 @@ dind 없음, 파드는 CPU 50m·메모리 64Mi 요청=상한). SIGTERM 에는 �
 - 같은 네임스페이스에 Secret `win-broker`(키 `token`: 창구 전용 토큰, `broker.crt`: 창구 인증서 PEM — SHA-256 으로 고정)를 저장소 밖에서 만듭니다.
 - 선점되지 않는(`preemptionPolicy: Never`) 우선순위 등급을 사용하는 쪽이 만들어 `win*.template.spec.priorityClassName` 으로 줍니다. descheduler 제외 주석은 기본값에 들어 있습니다.
 - 값 이름에 하이픈을 피하려 별칭은 `winlow`·`winmedium`·`winlarge`·`winxlarge`·`win2xlarge`, scale set 이름(`runnerScaleSetName`)은 `vm-windows-low`·`vm-windows-medium`·`vm-windows-large`·`vm-windows-xlarge`·`vm-windows-2xlarge` 입니다. ConfigMap `win-proxy-script`·`win-proxy-config` 이름은 고정입니다.
+- 새 등급은 차트 새 판 없이 예비 별칭 `winextra1`~`winextra5`(기본 꺼짐)로 더합니다(Helm 별칭은 정적이라 미리 5개를 둡니다). 사용하는 쪽 values 에 `winextraN: {enabled: true, githubConfigUrl: ..., runnerScaleSetName: vm-windows-<등급>}` 만 주면 됩니다. 대리 파드는 `WIN_SIZE` 가 없으면 파드 라벨 `actions.github.com/scale-set-name`(downward API 로 `WIN_SCALE_SET_NAME` 에 주입)의 `vm-windows-` 뒤를 등급으로 씁니다. 기존 5개 별칭은 이름·`WIN_SIZE` 를 그대로 둡니다(바꾸면 scale set 이 다시 만들어집니다).
 
 ## arc-status
 

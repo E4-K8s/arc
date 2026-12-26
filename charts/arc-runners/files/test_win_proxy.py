@@ -217,3 +217,36 @@ def test_given_pinned_tls_when_posting_then_wrong_fingerprint_refused_and_right_
     assert ok.post_request("pod-a", "low", JIT) == (200, {"state": "done", "result": "finished"})
     assert seen["auth"] == "Bearer tok" and seen["body"]["jit"] == JIT
     srv.shutdown()
+
+
+@pytest.mark.parametrize("env,expected", [
+    ({"WIN_SCALE_SET_NAME": "vm-windows-gpu"}, "gpu"),
+    ({"WIN_SCALE_SET_NAME": "vm-windows-2xlarge"}, "2xlarge"),
+    ({"WIN_SIZE": "low", "WIN_SCALE_SET_NAME": "vm-windows-gpu"}, "low"),
+    ({"WIN_SIZE": "low"}, "low"),
+])
+def test_given_env_when_reading_tier_then_win_size_first_else_label(env, expected) -> None:
+    assert wp.tier_from_env(env) == expected
+
+
+@pytest.mark.parametrize("env", [{}, {"WIN_SIZE": " "}, {"WIN_SCALE_SET_NAME": "linux-low"}, {"WIN_SCALE_SET_NAME": "vm-windows-"}])
+def test_given_no_tier_when_reading_then_value_error(env) -> None:
+    with pytest.raises(ValueError):
+        wp.tier_from_env(env)
+
+
+def test_given_tier_only_in_label_when_starting_then_label_tier_sent(tmp_path, monkeypatch) -> None:
+    seen = {}
+    monkeypatch.setattr(wp, "run", lambda client, runner, size, *a, **k: seen.setdefault("size", size) and 0)
+    env = _env(tmp_path, WIN_SCALE_SET_NAME="vm-windows-gpu")
+    del env["WIN_SIZE"]
+    assert wp.main(env) == 0
+    assert seen["size"] == "gpu"
+
+
+def test_given_bad_label_when_starting_then_exit_one_with_clear_message(tmp_path, capsys) -> None:
+    env = _env(tmp_path, WIN_SCALE_SET_NAME="other")
+    del env["WIN_SIZE"]
+    assert wp.main(env) == 1
+    err = capsys.readouterr().err
+    assert "WIN_SCALE_SET_NAME" in err and JIT not in err

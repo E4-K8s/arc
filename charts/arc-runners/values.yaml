@@ -1,4 +1,4 @@
-# 크기별 러너 스케일 셋 Linux 4벌(low·medium·large·xlarge) + Windows 5벌(winlow·winmedium·winlarge·winxlarge·win2xlarge).
+# 크기별 러너 스케일 셋 Linux 4벌(low·medium·large·xlarge) + Windows 5벌(winlow·winmedium·winlarge·winxlarge·win2xlarge) + 예비 Windows 5벌(winextra1~5).
 # 파드 템플릿(dind 사이드카 포함)은 low 의 template.spec 에 한 번 적고 YAML 앵커(&runnerPod)로 나머지가 재사용한다.
 # 크기(resources)와 priorityClassName·nodeSelector 만 별칭마다 다르다.
 #
@@ -301,3 +301,73 @@ win2xlarge:
           resources:
             requests: {cpu: 50m, memory: 64Mi}
             limits: {cpu: 50m, memory: 64Mi}
+
+# 예비 별칭 winextra1~5(기본 꺼짐): 새 Windows 등급을 차트 새 판 없이 values 만으로 더한다(helm 별칭은 정적이라 미리 5개를 둔다).
+# 켜려면 사용하는 쪽 values 에서 enabled: true, githubConfigUrl, runnerScaleSetName: vm-windows-<등급> 을 준다. 다른 값은 모두 같다.
+# 등급은 env WIN_SIZE 대신 파드 라벨 actions.github.com/scale-set-name(downward API → WIN_SCALE_SET_NAME)의 vm-windows- 뒤에서 읽는다.
+winextra1:
+  enabled: false
+  runnerScaleSetName: ""                  # 필수(켤 때). 예: vm-windows-gpu
+  githubConfigUrl: ""                     # 필수(켤 때)
+  githubConfigSecret: arc-github-token
+  controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
+  listenerTemplate: *listenerTemplate
+  template: &winExtraTemplate
+    metadata:
+      annotations:
+        descheduler.alpha.kubernetes.io/evict: "false"
+    spec:
+      <<: *winProxyPod
+      containers:
+        - name: runner
+          image: python:3.13-alpine
+          command: ["python3", "-u", "/scripts/win-proxy.py"]
+          env:
+            - name: WIN_SCALE_SET_NAME
+              valueFrom: {fieldRef: {fieldPath: "metadata.labels['actions.github.com/scale-set-name']"}}
+            - name: RUNNER_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+          envFrom:
+            - configMapRef: {name: win-proxy-config}
+          volumeMounts:
+            - {name: script, mountPath: /scripts, readOnly: true}
+            - {name: broker, mountPath: /etc/win-broker, readOnly: true}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 50m, memory: 64Mi}
+
+winextra2:
+  enabled: false
+  runnerScaleSetName: ""
+  githubConfigUrl: ""
+  githubConfigSecret: arc-github-token
+  controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
+  listenerTemplate: *listenerTemplate
+  template: *winExtraTemplate
+
+winextra3:
+  enabled: false
+  runnerScaleSetName: ""
+  githubConfigUrl: ""
+  githubConfigSecret: arc-github-token
+  controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
+  listenerTemplate: *listenerTemplate
+  template: *winExtraTemplate
+
+winextra4:
+  enabled: false
+  runnerScaleSetName: ""
+  githubConfigUrl: ""
+  githubConfigSecret: arc-github-token
+  controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
+  listenerTemplate: *listenerTemplate
+  template: *winExtraTemplate
+
+winextra5:
+  enabled: false
+  runnerScaleSetName: ""
+  githubConfigUrl: ""
+  githubConfigSecret: arc-github-token
+  controllerServiceAccount: {name: arc-gha-rs-controller, namespace: arc-systems}
+  listenerTemplate: *listenerTemplate
+  template: *winExtraTemplate
